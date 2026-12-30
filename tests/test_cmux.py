@@ -1,9 +1,14 @@
 import json
+import os
+import socket
+import stat
 import subprocess
 import time
 from types import SimpleNamespace
 
-from cmux_herdr_core import cmux, core
+import pytest
+
+from cmux_herdr_core import cmux, core, discovery
 
 
 def test_legacy_workspace_aliases_require_unique_identity(monkeypatch):
@@ -207,3 +212,71 @@ def test_v1_legacy_workspace_scan_keeps_duplicate_titles(monkeypatch):
         ),
     )
     assert cmux.cmux_workspace_refs({}) == {"workspace:1", "workspace:2"}
+
+
+@pytest.fixture
+def cmux_socket(monkeypatch, tmp_path):
+    """A live cmux socket and the environment of a terminal inside that cmux."""
+    # Unix socket paths are limited to about 100 bytes; bind a relative one.
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "new.sock"
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(path.name)
+        monkeypatch.delenv("HERDR_ENV", raising=False)
+        monkeypatch.setenv("CMUX_SOCKET_PATH", str(path))
+        monkeypatch.setenv("CMUX_SOCKET_CAPABILITY", "new-token")
+        monkeypatch.delenv("CMUX_SOCKET", raising=False)
+        yield path
+
+
+def use_environment_of_previous_cmux(monkeypatch):
+    monkeypatch.setenv("CMUX_SOCKET_PATH", "/gone/old.sock")
+    monkeypatch.setenv("CMUX_SOCKET_CAPABILITY", "old-token")
+    monkeypatch.setenv("CMUX_SOCKET", "/gone/old.sock")
+
+
+PRINT_CONNECTION = [
+    "/bin/sh",
+    "-c",
+    'printf "%s|%s|%s" "$CMUX_SOCKET_PATH" "$CMUX_SOCKET_CAPABILITY" "$CMUX_SOCKET"',
+]
+
+
+def test_commands_use_the_connection_of_the_restarted_cmux(monkeypatch, cmux_socket):
+    core.save_cmux_connection()
+    use_environment_of_previous_cmux(monkeypatch)
+    expected = f"{cmux_socket}|new-token|"
+    assert cmux.run(PRINT_CONNECTION).stdout == expected
+    assert discovery.v1_bounded_command_output(PRINT_CONNECTION) == expected
+
+
+def test_saved_connection_is_private(cmux_socket, tmp_path):
+    core.save_cmux_connection()
+    [saved] = tmp_path.glob("cmux-connection*")
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+
+
+def test_saved_connection_is_ignored_once_its_cmux_is_gone(monkeypatch, cmux_socket):
+    core.save_cmux_connection()
+    os.rename(cmux_socket, "kept.sock")  # keeps the inode from being reused
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(cmux_socket.name)
+        monkeypatch.setenv("CMUX_SOCKET_CAPABILITY", "newest-token")
+        assert "|newest-token|" in cmux.run(PRINT_CONNECTION).stdout
+
+
+def test_shell_inside_herdr_does_not_save_its_inherited_connection(
+    monkeypatch, cmux_socket
+):
+    core.save_cmux_connection()
+    monkeypatch.setenv("HERDR_ENV", "1")
+    monkeypatch.setenv("CMUX_SOCKET_CAPABILITY", "inherited-token")
+    core.save_cmux_connection()
+    assert "|new-token|" in cmux.run(PRINT_CONNECTION).stdout
+
+
+def test_commands_keep_the_environment_without_a_saved_connection(monkeypatch):
+    use_environment_of_previous_cmux(monkeypatch)
+    assert cmux.run(PRINT_CONNECTION).stdout == (
+        "/gone/old.sock|old-token|/gone/old.sock"
+    )
