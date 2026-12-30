@@ -1,6 +1,6 @@
 [project]
 name = "cmux-herdr"
-version = "1.2.0"
+version = "1.2.1"
 description = "herdr plugin that propagates agent status to the cmux sidebar"
 readme = "README.md"
 license = { text = "MIT" }
