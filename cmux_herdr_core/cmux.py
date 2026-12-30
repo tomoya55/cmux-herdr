@@ -10,9 +10,7 @@ from cmux_herdr_core import core
 
 
 def run(cmd, timeout=10):
-    env = {
-        k: v for k, v in os.environ.items() if k not in core.CMUX_CALLER_IDENTITY_VARS
-    }
+    env = core.command_environment()
     context = core.LEGACY_REPLAY_CONTEXT.get()
     if context is not None:
         env["HERDR_SESSION"] = context["session"]

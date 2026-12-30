@@ -473,3 +473,82 @@ CMUX_CALLER_IDENTITY_VARS = (
     "CMUX_WORKSPACE_ID",
     "CMUX_TERMINAL_LIFECYCLE_ID",
 )
+
+
+CMUX_CONNECTION_VARS = ("CMUX_SOCKET", "CMUX_SOCKET_CAPABILITY", "CMUX_SOCKET_PATH")
+
+
+def _cmux_connection_path():
+    return state_dir / "cmux-connection.json"
+
+
+def _socket_identity(path):
+    info = os.stat(path)
+    return [info.st_dev, info.st_ino]
+
+
+def save_cmux_connection():
+    """Share this cmux terminal's connection with processes started elsewhere.
+
+    Herdr servers, and the hooks and daemons they start, outlive cmux and keep
+    the socket and capability of the cmux they were started from. A shell
+    inside Herdr has inherited those too, so it must not save them.
+    """
+    socket_path = os.environ.get("CMUX_SOCKET_PATH")
+    if os.environ.get("HERDR_ENV") or not socket_path:
+        return
+    data = json.dumps(
+        {
+            "socket": _socket_identity(socket_path),
+            "env": {k: os.environ[k] for k in CMUX_CONNECTION_VARS if k in os.environ},
+        }
+    ).encode()
+    path = _cmux_connection_path()
+    with suppress(OSError):
+        if path.read_bytes() == data:
+            return
+    state_dir.mkdir(parents=True, exist_ok=True)
+    directory_fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with _v1_private_temporary(directory_fd, "cmux-connection", data) as (name, _):
+            os.replace(
+                name, path.name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd
+            )
+    finally:
+        os.close(directory_fd)
+
+
+def _load_cmux_connection():
+    """Return the saved variables while the cmux that issued them is running."""
+    try:
+        fd = os.open(_cmux_connection_path(), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as file:
+            _v1_check_private_file(
+                os.fstat(file.fileno()), "unsafe cmux connection file", max_size=65536
+            )
+            saved = json.loads(file.read())
+        env = saved["env"]
+        if _socket_identity(env["CMUX_SOCKET_PATH"]) != saved["socket"]:
+            return None
+        return {key: env[key] for key in CMUX_CONNECTION_VARS if key in env}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def cmux_connection_version():
+    """Identify the saved connection, to notice when it is replaced."""
+    try:
+        info = os.stat(_cmux_connection_path())
+    except OSError:
+        return None
+    return info.st_ino, info.st_mtime_ns
+
+
+def command_environment():
+    """Environment for child commands: the live cmux, and no caller identity."""
+    connection = _load_cmux_connection()
+    dropped = CMUX_CALLER_IDENTITY_VARS
+    if connection is not None:
+        dropped += CMUX_CONNECTION_VARS
+    env = {key: value for key, value in os.environ.items() if key not in dropped}
+    return {**env, **(connection or {})}

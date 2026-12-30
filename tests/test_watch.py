@@ -815,3 +815,27 @@ def test_restored_legacy_daemon_runs_the_plugin_entry_point(monkeypatch):
     # pid_is_daemon recognizes daemons by this script name.
     assert os.path.basename(script) == "cmux_herdr.py"
     assert os.path.isfile(script)
+
+
+def test_watch_daemon_redraws_statuses_after_cmux_restarts(monkeypatch):
+    connections = iter(["old", "old", "new", "new"])
+    redraws = []
+
+    class Stop:
+        ticks = 0
+
+        def is_set(self):
+            return self.ticks == 3
+
+        def wait(self, _seconds):
+            self.ticks += 1
+
+    monkeypatch.setattr(core, "cmux_connection_version", lambda: next(connections))
+    monkeypatch.setattr(
+        watcher.legacy_events, "retry_legacy_notifications", lambda *_, **__: None
+    )
+    monkeypatch.setattr(
+        watcher.legacy_events, "reconcile", lambda cfg, state: redraws.append(cfg)
+    )
+    watcher.legacy_retry_loop({"cfg": 1}, Stop())
+    assert redraws == [{"cfg": 1}]

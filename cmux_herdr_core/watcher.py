@@ -630,9 +630,24 @@ def watch_loop(cfg, *, on_ready=None):
         backoff = min(backoff * 2, WATCH_MAX_BACKOFF_SECONDS)
 
 
+def redraw_legacy_statuses(cfg):
+    """Republish this session's statuses; a restarted cmux starts without them."""
+    with core.state_lock():
+        if (core.state_dir / "v1-enabled").exists():
+            return
+        state = core.load_state()
+        legacy_events.reconcile(cfg, state)
+        core.save_state(state)
+
+
 def legacy_retry_loop(cfg, stop, session=None):
+    connection = core.cmux_connection_version()
     while not stop.is_set():
         try:
+            current = core.cmux_connection_version()
+            if current != connection:
+                connection = current
+                redraw_legacy_statuses(cfg)
             legacy_events.retry_legacy_notifications(cfg, session=session)
         except (OSError, ValueError, KeyError, TypeError) as error:
             core.log(f"legacy notification retry failed: {error}")

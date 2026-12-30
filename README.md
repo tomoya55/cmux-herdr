@@ -84,6 +84,7 @@ See [config.example.toml](config.example.toml) for additional options. The confi
 - If a completion remains unread after viewing it, focus the intended agent pane and invoke **Mark focused agent result as read**.
 - If another notification is unread in the same cmux workspace, read it first so the plugin can retry the deferred notification.
 - If v1 does not activate, check that the shell integration is sourced, the Herdr client was started in cmux, and the source and destination can be identified. Ambiguous clients, unassociated running sessions, configured remotes, or unread legacy notifications can delay migration.
+- After cmux restarts, start a Herdr client in a cmux terminal outside Herdr. The shell integration then passes the new cmux connection to the hooks and daemons of Herdr servers that kept running. It is stored in `cmux-connection.json` in the plugin state directory, readable only by you, and includes the capability token cmux gives its terminals.
 - Plugin hook and action logs are available with `herdr plugin log list --plugin cmux-herdr`. The legacy daemons log in the plugin state directory.
 - To stop a supervisor or a legacy `remote` or `watch` daemon, find this plugin's processes with `ps -axo pid=,command= | grep '[c]mux_herdr.py'`, verify their checkout path and mode, then run `kill <pid>` for the intended processes. The supervisor stops its source workers when it exits. A supervisor does not automatically exit when the plugin is uninstalled.
 

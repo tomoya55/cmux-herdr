@@ -66,6 +66,10 @@ def _run_supervisor(argv):
     ):
         return 0
     _use_plugin_paths()
+    try:
+        core.save_cmux_connection()
+    except OSError as error:
+        core.log(f"failed to save the cmux connection: {error}")
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())

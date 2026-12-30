@@ -335,6 +335,7 @@ def v1_bounded_command_output(cmd, *, max_bytes=32 * 1024 * 1024, timeout=20):
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env=core.command_environment(),
             start_new_session=True,
         )
         if pending:
