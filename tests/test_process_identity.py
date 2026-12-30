@@ -280,17 +280,23 @@ def test_v1_upstream_client_inventory_allows_unrelated_running_server(monkeypatc
     )
     monkeypatch.setattr(core, "v1_local_generation", lambda path: "1:2")
 
+    calls = []
+
     def lsof(args, **kwargs):
-        server = int(args[-2].split(",")[1])
-        server_socket = "0x222" if server == 200 else "0x333"
-        name = "/tmp/a-client.sock" if server == 200 else "/tmp/b-client.sock"
-        return f"p100\nf4\nd0x111\nn->0x222\np{server}\nf9\nd{server_socket}\nn{name}\n"
+        calls.append(args)
+        output = "p100\nf4\nd0x111\nn->0x222\n"
+        for server in args[-2].split(",")[1:]:
+            server_socket = "0x222" if server == "200" else "0x333"
+            name = "/tmp/a-client.sock" if server == "200" else "/tmp/b-client.sock"
+            output += f"p{server}\nf9\nd{server_socket}\nn{name}\n"
+        return output
 
     monkeypatch.setattr(discovery, "v1_bounded_command_output", lsof)
     result = process_identity.v1_upstream_local_client_inventory(
         100, 42, ["/tmp/b.sock", "/tmp/a.sock"]
     )
     assert result["sources"][0]["api_socket_path"] == "/tmp/a.sock"
+    assert len(calls) == 1  # lsof scans every process, however few are requested
 
 
 def test_v1_upstream_client_inventory_skips_disappeared_unrelated_server(monkeypatch):

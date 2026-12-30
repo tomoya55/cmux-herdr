@@ -565,7 +565,7 @@ def restart_legacy_daemons(plan):
                 except BlockingIOError:
                     continue
                 subprocess.Popen(
-                    [sys.executable, os.path.abspath(__file__), mode],
+                    [sys.executable, str(core.ENTRY_POINT), mode],
                     stdin=subprocess.DEVNULL,
                     stdout=log_file,
                     stderr=log_file,

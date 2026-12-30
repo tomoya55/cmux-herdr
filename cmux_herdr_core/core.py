@@ -64,6 +64,10 @@ PANE_STATUS_COLORS = {
 PANE_STATUS_PRIORITIES = {"blocked": "15", "done": "14", "working": "5"}
 
 
+# The script that dispatches every mode; modules of this package cannot be run.
+ENTRY_POINT = Path(os.path.abspath(__file__)).parent.parent / "cmux_herdr.py"
+
+
 DETECT_TTL_SECONDS = 300
 
 
@@ -76,6 +80,11 @@ NOTIFICATION_TITLE_RE = re.compile(r": (waiting for input|finished)$")
 # Interval between iterations of the long-running supervisor, watch and
 # client loops.
 LOOP_TICK_SECONDS = 1.0
+
+
+# Pause between handoff attempts while v1 is not active. Nothing reads the
+# discovery result until then, and each discovery inspects every process twice.
+HANDOFF_RETRY_SECONDS = 10.0
 
 
 REMOTE_KEY_PREFIX = "herdr.remote."

@@ -204,6 +204,49 @@ def test_v1_supervisor_sources_retries_dead_worker_without_early_ready():
         manager.close()
 
 
+def test_v1_supervisor_sources_back_off_when_worker_keeps_dying(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(supervisor.time, "monotonic", lambda: now[0])
+    healthy = [False]
+
+    class Worker:
+        def __init__(self):
+            self.alive = self.ready = healthy[0]
+
+        def stop(self):
+            pass
+
+    started = []
+
+    def start(source_id, target):
+        worker = Worker()
+        started.append(target)
+        return worker
+
+    manager = supervisor.V1SupervisedSources(start)
+    spec = {
+        "workspace": "w",
+        "surface": "s",
+        "target": {
+            "remote": None,
+            "socket_path": "/tmp/source.sock",
+            "server_boot_id": "a" * 32,
+        },
+        "connection_generation": 1,
+    }
+    try:
+        for _ in range(300):
+            assert manager.reconcile({"c": spec}, complete=False) == {}
+            now[0] += 1
+        assert 5 <= len(started) <= 12
+        healthy[0] = True
+        now[0] += 60
+        manager.reconcile({"c": spec}, complete=False)
+        assert manager.reconcile({"c": spec}, complete=False) == {"c": spec}
+    finally:
+        manager.close()
+
+
 def test_v1_supervisor_prepares_new_boot_without_stopping_old_worker():
     class Worker:
         ready = True
@@ -725,3 +768,13 @@ def test_v1_verified_publication_targets_require_complete_surface(
         supervisor.v1_verified_publication_targets(desired, {"a": spec_a, "c": spec_c})
         == set()
     )
+
+
+def test_v1_supervisor_source_process_runs_the_plugin_entry_point():
+    # The worker rejects this source id with exit status 2. Any other status
+    # means the spawned script never reached the worker code.
+    source = supervisor.V1SupervisedSourceProcess("invalid", {"remote": None})
+    try:
+        assert source._process.wait(timeout=20) == 2
+    finally:
+        source._process.stdout.close()
