@@ -181,6 +181,7 @@ def test_v1_supervisor_attempts_handoff_after_recovery_and_discovery(
     monkeypatch, tmp_path
 ):
     calls = []
+    waits = []
 
     class Leases:
         def acquire_leader(self):
@@ -225,7 +226,8 @@ def test_v1_supervisor_attempts_handoff_after_recovery_and_discovery(
         def is_set(self):
             return self.done
 
-        def wait(self, _seconds):
+        def wait(self, seconds):
+            waits.append(seconds)
             self.done = True
 
     monkeypatch.setattr(supervisor, "V1SupervisedLeases", Leases)
@@ -253,6 +255,7 @@ def test_v1_supervisor_attempts_handoff_after_recovery_and_discovery(
     )
     assert supervisor.v1_run_supervisor({}, Stop())
     assert calls == ["recover", "handoff"]
+    assert waits == [core.HANDOFF_RETRY_SECONDS]
 
 
 def test_v1_supervisor_focus_checks_only_prepared_bindings(monkeypatch):

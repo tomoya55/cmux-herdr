@@ -802,3 +802,16 @@ def test_pane_is_tracked_fails_safe(monkeypatch):
 
     # Unverified means "leave it alone", never "remove it".
     assert watcher.pane_is_tracked("/tmp/x.sock", "w1:p1") is True
+
+
+def test_restored_legacy_daemon_runs_the_plugin_entry_point(monkeypatch):
+    commands = []
+    monkeypatch.setattr(
+        watcher.subprocess, "Popen", lambda args, **kwargs: commands.append(args)
+    )
+    watcher.restart_legacy_daemons([("watch", "work", 123)])
+    [[_python, script, mode]] = commands
+    assert mode == "watch"
+    # pid_is_daemon recognizes daemons by this script name.
+    assert os.path.basename(script) == "cmux_herdr.py"
+    assert os.path.isfile(script)

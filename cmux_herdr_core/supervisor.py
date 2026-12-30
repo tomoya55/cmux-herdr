@@ -21,6 +21,7 @@ from cmux_herdr_core import (
     legacy_handoff,
     publication,
     remote_bridge,
+    watcher,
 )
 
 
@@ -116,7 +117,7 @@ class V1SupervisedSourceProcess:
         self._process = subprocess.Popen(
             [
                 sys.executable,
-                os.path.abspath(__file__),
+                str(core.ENTRY_POINT),
                 "supervisor-source",
                 source_id,
                 json.dumps(target),
@@ -209,6 +210,7 @@ class V1SupervisedSources:
     def __init__(self, start):
         self._start = start
         self._workers = {}
+        self._failures = {}
         self._lock = threading.RLock()
 
     def reconcile(self, desired, *, complete):
@@ -230,10 +232,18 @@ class V1SupervisedSources:
             if existing and (
                 not existing["worker"].alive or existing["target"] != target
             ):
+                if existing["target"] == target:
+                    self._record_failure(source_id)
+                else:
+                    self._failures.pop(source_id, None)
                 existing["worker"].stop()
                 self._workers.pop(source_id)
                 existing = None
             if existing is None:
+                _, retry_at = self._failures.get(source_id, (0, 0))
+                if time.monotonic() < retry_at:
+                    all_ready = False
+                    continue
                 try:
                     worker = self._start(source_id, target)
                 except OSError as error:
@@ -247,10 +257,26 @@ class V1SupervisedSources:
             if not existing["worker"].alive or not existing["worker"].ready:
                 all_ready = False
                 continue
+            self._failures.pop(source_id, None)
             ready.update(bindings)
         if complete and all_ready:
             self.retire_obsolete(set(grouped))
         return ready
+
+    def _record_failure(self, source_id):
+        """Restart a worker at once, but back off if it dies again before ready."""
+        count = self._failures.get(source_id, (0, 0))[0] + 1
+        delay = 0
+        if count > 1:
+            delay = min(
+                watcher.WATCH_BACKOFF_SECONDS * 2 ** (count - 2),
+                watcher.WATCH_MAX_BACKOFF_SECONDS,
+            )
+            core.log(
+                f"v1 source worker exited {count} times before it was ready; "
+                f"next attempt in {delay:g}s"
+            )
+        self._failures[source_id] = (count, time.monotonic() + delay)
 
     def retire_obsolete(self, active):
         with self._lock:
@@ -590,6 +616,7 @@ def v1_run_supervisor(cfg, stop, *, config_changed=lambda: False):
         publisher.start()
         next_recovery = 0
         recovery_ready = False
+        enabled = False
         while not stop.is_set():
             try:
                 if config_changed():
@@ -632,7 +659,7 @@ def v1_run_supervisor(cfg, stop, *, config_changed=lambda: False):
                 subprocess.TimeoutExpired,
             ) as error:
                 core.log(f"v1 supervisor reconciliation failed: {error}")
-            stop.wait(core.LOOP_TICK_SECONDS)
+            stop.wait(core.LOOP_TICK_SECONDS if enabled else core.HANDOFF_RETRY_SECONDS)
         return True
     finally:
         publisher_stop.set()

@@ -32,6 +32,7 @@ def no_session_env(monkeypatch):
 @pytest.fixture(autouse=True)
 def fast_loop_tick(monkeypatch):
     monkeypatch.setattr(core, "LOOP_TICK_SECONDS", 0.01)
+    monkeypatch.setattr(core, "HANDOFF_RETRY_SECONDS", 0.02)
 
 
 @pytest.fixture(autouse=True)

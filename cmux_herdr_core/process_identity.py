@@ -288,7 +288,7 @@ def v1_upstream_local_client_inventory(pid, tty_device, socket_paths, *, deadlin
         return None
     if deadline is None:
         deadline = time.monotonic() + 10
-    matches = []
+    servers, matches = [], []
     try:
         for path in socket_paths:
             remaining = deadline - time.monotonic()
@@ -299,34 +299,36 @@ def v1_upstream_local_client_inventory(pid, tty_device, socket_paths, *, deadlin
             except FileNotFoundError:
                 continue
             server_pid = focus.v1_unix_peer_pid(path, timeout=min(remaining, 1))
-            if server_pid is None:
-                try:
-                    core.v1_local_generation(path)
-                except FileNotFoundError:
-                    continue
-                return None
-            before_server = v1_native_process_info(server_pid)
+            before_server = (
+                v1_native_process_info(server_pid) if server_pid is not None else None
+            )
             if before_server is None:
                 try:
                     core.v1_local_generation(path)
                 except FileNotFoundError:
                     continue
                 return None
+            servers.append((path, generation, server_pid, before_server))
+        remaining = deadline - time.monotonic()
+        if not servers or remaining <= 0:
+            return None
+        # One call for all servers: lsof scans every process on each run.
+        pids = dict.fromkeys([pid, *(server_pid for _, _, server_pid, _ in servers)])
+        output = discovery.v1_bounded_command_output(
+            ["lsof", "-n", "-F", "pfdn", "-a", "-p", ",".join(map(str, pids)), "-U"],
+            max_bytes=4 * 1024 * 1024,
+            timeout=min(remaining, 3),
+        )
+        if output is None:
+            return None
+        peers = v1_parse_lsof_unix_peers(output)
+        if v1_native_process_info(pid) != before_client:
+            return None
+        for path, generation, server_pid, before_server in servers:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            output = discovery.v1_bounded_command_output(
-                ["lsof", "-n", "-F", "pfdn", "-a", "-p", f"{pid},{server_pid}", "-U"],
-                max_bytes=4 * 1024 * 1024,
-                timeout=min(remaining, 3),
-            )
-            if output is None:
-                return None
-            peers = v1_parse_lsof_unix_peers(output)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            if v1_native_process_info(pid) != before_client or (
+            if (
                 v1_native_process_info(server_pid) != before_server
                 or core.v1_local_generation(path) != generation
                 or focus.v1_unix_peer_pid(path, timeout=min(remaining, 1)) != server_pid
